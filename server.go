@@ -22,6 +22,10 @@ const defaultPort = "8082"
 func main() {
 _ = godotenv.Load()
 
+if len(os.Getenv("JWT_SECRET")) < 32 {
+log.Fatal("JWT_SECRET is missing or too short: set it in .env")
+}
+
 port := os.Getenv("PORT")
 if port == "" {
 port = defaultPort
