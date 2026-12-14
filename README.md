@@ -1,89 +1,126 @@
 # auth-server
 
-A GraphQL authentication server built with Go, Ent, and gqlgen. Provides JWT-based login, token refresh, and logout.
+![Go tests](https://github.com/krishna12572/auth-server/actions/workflows/test.yml/badge.svg)
 
-## Stack
+A GraphQL authentication server in Go. Users log in with email and password and get a short-lived JWT access token plus a refresh token. Refresh tokens are stored in PostgreSQL, rotated on every use, and revoked on logout.
 
-- Go 1.22+
-- PostgreSQL 16 (Docker)
-- Ent (ORM with code generation)
-- gqlgen (GraphQL)
-- Atlas (migrations)
-- JWT + bcrypt
+## Features
+
+- **Login** with email and password (bcrypt hashing)
+- **Access tokens**: JWT (HS256), valid for 1 hour
+- **Refresh tokens**: random UUIDs stored in the database, valid for 24 hours, **rotated on every refresh** (the old one stops working)
+- **Logout** revokes the refresh token server-side
+- **`me` query** returns the logged-in user from the `Authorization: Bearer` header
+- **Fails safely**: the server refuses to start if `JWT_SECRET` is missing or shorter than 32 characters
+- **CI**: `go vet` and `go test` run on GitHub Actions on every push
+
+## Tech stack
+
+| Layer | Tool |
+|---|---|
+| Language | Go 1.26 |
+| API | GraphQL with [gqlgen](https://gqlgen.com) |
+| ORM | [Ent](https://entgo.io) (schema-as-code, generated client) |
+| Database | PostgreSQL 16 (Docker) |
+| Migrations | Ent auto-migration on startup, plus [Atlas](https://atlasgo.io) migration files |
+| Auth | JWT ([golang-jwt/jwt v5](https://github.com/golang-jwt/jwt)) + bcrypt |
+
+## How it works
+
+```
+login(email, password)
+  └─ check bcrypt hash ─→ accessToken (JWT, 1h) + refreshToken (UUID, 24h, saved in DB)
+
+me  [Authorization: Bearer <accessToken>]
+  └─ verify JWT signature and expiry ─→ { id, email }
+
+refresh(refreshToken)
+  └─ old token deleted ─→ new accessToken + new refreshToken
+
+logout(refreshToken)
+  └─ token deleted ─→ can no longer be used
+```
 
 ---
 
-## Requirements
+## Getting started
 
-- Go 1.22+ — https://go.dev/dl
-- Docker Desktop — https://www.docker.com/products/docker-desktop
+### Requirements
 
----
+- [Go 1.26+](https://go.dev/dl)
+- [Docker Desktop](https://www.docker.com/products/docker-desktop)
 
-## Setup
+### 1. Clone
 
-### 1. Clone the repo
+```bash
 git clone https://github.com/krishna12572/auth-server
 cd auth-server
+```
 
-### 2. Configure environment
+### 2. Create `.env`
 
-Windows:
-copy .env.example .env
+```bash
+cp .env.example .env          # Mac/Linux
+copy .env.example .env        # Windows
+```
 
-Mac/Linux:
-cp .env.example .env
+Then set `JWT_SECRET` in `.env` to a random string of **at least 32 characters**.
 
-The default values work out of the box — no editing needed unless you want custom DB credentials.
+Generate one on Mac/Linux:
+```bash
+openssl rand -base64 32
+```
 
-### 3. Start the database
+Generate one on Windows (PowerShell):
+```powershell
+$b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+```
+
+`.env` is git-ignored. Never commit it.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `8082` | HTTP port |
+| `DB_USER` / `DB_PASSWORD` / `DB_NAME` | `auth` / `authpassword` / `authdb` | PostgreSQL credentials (local development only) |
+| `DB_PORT` | `5432` | PostgreSQL port |
+| `JWT_SECRET` | *(empty: you must set it)* | Key used to sign access tokens |
+
+### 3. Start PostgreSQL
+
+```bash
 docker compose up -d
-
-You should see: `Container auth_postgres Started`
+```
 
 ### 4. Run the server
-go run server.go
 
-Server starts at http://localhost:8082. Database migrations run automatically on startup.
+```bash
+go run .
+```
 
-### 5. Seed the database (required before first login)
+The server starts at http://localhost:8082 and creates the database tables automatically.
 
-Connect to the database:
+### 5. Create a test user
+
+```bash
 docker exec -it auth_postgres psql -U auth -d authdb
+```
 
-Paste this SQL and press Enter:
-INSERT INTO users (email, password_hash, created_at) VALUES ('admin@example.com', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', NOW());
+Then paste this and press Enter:
 
-Type `\q` and press Enter to exit psql.
+```sql
+INSERT INTO users (email, password_hash, created_at)
+VALUES ('admin@example.com', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', NOW());
+```
 
-This creates a user with:
-- Email: `admin@example.com`
-- Password: `password`
-
----
-
-## Tests
-go test -v ./...
-
-Tests cover: password hashing, bcrypt salting, JWT generation, token expiry, wrong secret detection, tampered token detection, login flow, and refresh token uniqueness.
+Type `\q` to exit. You can now log in as **admin@example.com** / **password**.
 
 ---
 
-## Automation (Makefile)
-make run          # start the server
-make build        # compile to ./bin/auth-server
-make test         # run all tests with race detector
-make docker-up    # start PostgreSQL container
-make docker-down  # stop PostgreSQL container
-make generate     # re-run Ent + gqlgen code generation
+## Using the API
 
----
+Open **http://localhost:8082** for the GraphQL Playground. The API endpoint is `/query`.
 
-## API
-
-Open http://localhost:8082 in your browser for the GraphQL playground.
-
-### Login
+### Log in
 ```graphql
 mutation {
   login(email: "admin@example.com", password: "password") {
@@ -93,8 +130,11 @@ mutation {
 }
 ```
 
-### Me
-Add header: `Authorization: Bearer <accessToken>`
+### Get the current user
+In the Playground's **HTTP HEADERS** panel, add:
+```json
+{ "Authorization": "Bearer YOUR_ACCESS_TOKEN" }
+```
 ```graphql
 query {
   me {
@@ -104,7 +144,7 @@ query {
 }
 ```
 
-### Refresh
+### Refresh tokens
 ```graphql
 mutation {
   refresh(refreshToken: "YOUR_REFRESH_TOKEN") {
@@ -113,32 +153,68 @@ mutation {
   }
 }
 ```
+The old refresh token is deleted. Use the new one next time.
 
-### Logout
+### Log out
 ```graphql
 mutation {
   logout(refreshToken: "YOUR_REFRESH_TOKEN")
 }
 ```
 
+### Schema
+```graphql
+type Query {
+  me: User
+}
+
+type Mutation {
+  login(email: String!, password: String!): AuthPayload!
+  refresh(refreshToken: String!): AuthPayload!
+  logout(refreshToken: String!): Boolean!
+}
+```
+
 ---
 
-## Project Structure
+## Tests
+
+```bash
+go test -v ./...
+```
+
+The tests cover password hashing and salting, JWT creation, expired tokens, wrong-secret detection, tampered tokens, the login flow and refresh-token uniqueness. They don't need a database. The same checks run automatically on GitHub Actions for every push.
+
+## Project structure
+
+```
 auth-server/
+├── .github/workflows/test.yml   # CI: go vet + go test on every push
 ├── ent/
-│   ├── schema/
-│   │   ├── user.go          # Custom Email type with validation, privacy policy, edges
-│   │   ├── refreshtoken.go  # RefreshToken schema with privacy policy
-│   │   ├── privacy.go       # AllowIfAdmin, AllowIfOwner, DenyIfNoViewer rules
-│   │   └── schema_test.go   # Email validation tests + policy context tests
+│   └── schema/
+│       ├── user.go              # User: validated email type, password hash, refresh tokens
+│       ├── refreshtoken.go      # RefreshToken: token, expiry, owner
+│       └── privacy.go           # Privacy rules (admin / owner / no viewer)
 ├── graph/
-│   ├── helpers.go           # generateToken, validateToken, generateRefreshToken
-│   ├── resolver.go          # Root resolver with injectable PasswordChecker interface
-│   └── schema.resolvers.go  # Login, Refresh, Logout, Me — all use graphql.ErrorOnPath
-├── migrations/              # Atlas SQL migration files
-├── .env.example             # Environment variable template (safe to commit)
-├── .env                     # Your local config (git-ignored)
-├── docker-compose.yml       # Reads DB config from .env
-├── atlas.hcl                # Reads DB config from .env
-├── Makefile                 # Automation targets
-└── server.go                # Entry point — reads all config from .env via godotenv
+│   ├── schema.graphqls          # GraphQL schema
+│   ├── schema.resolvers.go      # login, refresh, logout, me
+│   ├── resolver.go              # Root resolver (password checker is injectable for testing)
+│   └── helpers.go               # JWT signing and validation
+├── migrations/                  # Atlas SQL migrations
+├── auth_test.go                 # Unit tests
+├── docker-compose.yml           # PostgreSQL 16
+├── atlas.hcl                    # Atlas config (reads DB settings from .env)
+├── .env.example                 # Config template (safe to commit)
+└── server.go                    # Entry point: loads .env, checks config, starts the server
+```
+
+## Possible improvements
+
+- Return the same error for "user not found" and "wrong password", so attackers can't tell which emails are registered
+- Rate-limit login attempts
+- Add a `register` mutation instead of inserting users with SQL
+- Add integration tests against a real PostgreSQL instance (e.g. with testcontainers)
+
+## License
+
+MIT
