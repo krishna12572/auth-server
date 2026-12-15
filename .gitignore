@@ -2,3 +2,4 @@
 .env.local
 atlas.exe
 auth-server/
+bin/

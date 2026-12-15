@@ -9,6 +9,7 @@ import (
 
 	"auth-server/ent"
 	"auth-server/ent/refreshtoken"
+	"auth-server/ent/schema"
 
 	_ "github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
@@ -84,7 +85,12 @@ func TestLoginMeRefreshLogout(t *testing.T) {
 		t.Fatal("refresh token hash not stored")
 	}
 
-	authed := context.WithValue(ctx, ContextKey("token"), p.AccessToken)
+	claims, err := validateToken(p.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, _ := userIDFromClaims(claims)
+	authed := schema.NewViewerContext(ctx, schema.ViewerContext{UserID: uid})
 	me, err := r.Query().Me(authed)
 	if err != nil || me.Email != testEmail {
 		t.Fatalf("me = %+v, %v", me, err)

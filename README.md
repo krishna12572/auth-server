@@ -33,8 +33,12 @@ A GraphQL authentication server in Go. Users log in with email and password and 
 login(email, password)
   └─ check bcrypt hash ─→ accessToken (JWT, 1h) + refreshToken (UUID, 24h, saved in DB)
 
-me  [Authorization: Bearer <accessToken>]
-  └─ verify JWT signature and expiry ─→ { id, email }
+any request  [Authorization: Bearer <accessToken>]
+  └─ AuthMiddleware verifies the JWT once ─→ ViewerContext{UserID} in the request context
+     (no header: anonymous; invalid or expired token: 401)
+
+me
+  └─ reads the viewer from the context ─→ { id, email }
 
 refresh(refreshToken)
   └─ old token deleted ─→ new accessToken + new refreshToken
@@ -83,15 +87,19 @@ $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `8082` | HTTP port |
-| `DB_USER` / `DB_PASSWORD` / `DB_NAME` | `auth` / `authpassword` / `authdb` | PostgreSQL credentials (local development only) |
+| `DB_HOST` | `localhost` | PostgreSQL host (e.g. `db` if the server runs inside Docker Compose) |
 | `DB_PORT` | `5432` | PostgreSQL port |
+| `DB_USER` / `DB_PASSWORD` / `DB_NAME` | `auth` / `authpassword` / `authdb` | PostgreSQL credentials (local development only) |
+| `DB_SSLMODE` | `disable` | PostgreSQL SSL mode (`require` in production) |
 | `JWT_SECRET` | *(empty: you must set it)* | Key used to sign access tokens |
 
 ### 3. Start PostgreSQL
 
 ```bash
-docker compose up -d
+docker compose up -d --wait
 ```
+
+`--wait` returns only when the database's healthcheck passes, so the next step never fails with "connection refused".
 
 ### 4. Run the server
 
@@ -99,7 +107,7 @@ docker compose up -d
 go run .
 ```
 
-The server starts at http://localhost:8082 and creates the database tables automatically.
+The server starts at http://localhost:8082 and creates the database tables automatically. If a `DB_*` variable or `JWT_SECRET` is missing, it stops with a message naming it.
 
 ### 5. Create a test user
 
@@ -115,6 +123,26 @@ VALUES ('admin@example.com', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2
 ```
 
 Type `\q` to exit. You can now log in as **admin@example.com** / **password**.
+
+### Shortcut: the Makefile
+
+On Linux, macOS, WSL or GitHub Codespaces, `make setup` creates `.env` with a random `JWT_SECRET`, and `make run` starts the database and the server.
+
+```text
+make help          list all tasks
+make setup         create .env with a random JWT_SECRET
+make db-up         start PostgreSQL and wait until it is healthy
+make db-down       stop PostgreSQL
+make run           start the database, then the server
+make build         build bin/auth-server
+make test-unit     unit tests (no database)
+make test          all tests, including PostgreSQL integration tests
+make lint          go vet + gofmt check
+make fmt           format all Go code
+make generate      regenerate Ent and gqlgen code
+make migrate-diff  create a migration from schema changes (name=...)
+make migrate       apply migrations with Atlas
+```
 
 ---
 
@@ -210,15 +238,19 @@ auth-server/
 │   ├── schema.graphqls          # GraphQL schema
 │   ├── schema.resolvers.go      # login, refresh, logout, me
 │   ├── resolver.go              # Root resolver (password checker is injectable for testing)
+│   ├── middleware.go            # AuthMiddleware: validates the token once, sets ViewerContext
 │   ├── tokens.go                # Issuing and rotating refresh tokens
 │   ├── helpers.go               # JWT signing/validation, token hashing
-│   ├── helpers_test.go          # Unit tests
+│   ├── helpers_test.go          # Unit tests: tokens, hashing, bcrypt
+│   ├── middleware_test.go       # Unit tests: AuthMiddleware
 │   └── resolvers_integration_test.go  # PostgreSQL integration tests
 ├── migrations/                  # Atlas SQL migrations
-├── docker-compose.yml           # PostgreSQL 16
-├── atlas.hcl                    # Atlas config (reads DB settings from .env)
+├── docker-compose.yml           # PostgreSQL 16 with healthcheck and a data volume
+├── atlas.hcl                    # Atlas config (reads DB_* with getenv)
+├── Makefile                     # Project tasks (make help)
 ├── .env.example                 # Config template (safe to commit)
-└── server.go                    # Entry point: loads .env, checks config, starts the server
+├── server.go                    # Entry point: loads .env, checks config, starts the server
+└── server_test.go               # Unit tests: database URL building
 ```
 
 ## Possible improvements

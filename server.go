@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -31,13 +33,10 @@ func main() {
 		port = defaultPort
 	}
 
-	dsn := fmt.Sprintf(
-		"host=localhost port=%s user=%s password=%s dbname=%s sslmode=disable",
-		os.Getenv("DB_PORT"),
-		os.Getenv("DB_USER"),
-		os.Getenv("DB_PASSWORD"),
-		os.Getenv("DB_NAME"),
-	)
+	dsn, err := databaseURL()
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	client, err := ent.Open("postgres", dsn)
 	if err != nil {
@@ -58,20 +57,38 @@ func main() {
 	srv.AddTransport(transport.POST{})
 
 	http.Handle("/", playground.Handler("GraphQL playground", "/query"))
-	http.Handle("/query", authMiddleware(srv))
+	http.Handle("/query", graph.AuthMiddleware(srv))
 
 	log.Printf("server running at http://localhost:%s/", port)
 	log.Fatal(http.ListenAndServe(":"+port, nil))
 }
 
-func authMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		header := r.Header.Get("Authorization")
-		if strings.HasPrefix(header, "Bearer ") {
-			token := strings.TrimPrefix(header, "Bearer ")
-			ctx := context.WithValue(r.Context(), graph.ContextKey("token"), token)
-			r = r.WithContext(ctx)
+// databaseURL builds the PostgreSQL URL from DB_* variables. net/url escapes
+// special characters, so a password like "p@ss word" still works.
+func databaseURL() (string, error) {
+	var missing []string
+	get := func(key string) string {
+		v := os.Getenv(key)
+		if v == "" {
+			missing = append(missing, key)
 		}
-		next.ServeHTTP(w, r)
-	})
+		return v
+	}
+	host, port := get("DB_HOST"), get("DB_PORT")
+	user, password, name := get("DB_USER"), get("DB_PASSWORD"), get("DB_NAME")
+	if len(missing) > 0 {
+		return "", fmt.Errorf("missing environment variables: %s (copy .env.example to .env)", strings.Join(missing, ", "))
+	}
+	sslmode := os.Getenv("DB_SSLMODE")
+	if sslmode == "" {
+		sslmode = "disable"
+	}
+	u := url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(user, password),
+		Host:     net.JoinHostPort(host, port),
+		Path:     "/" + name,
+		RawQuery: url.Values{"sslmode": {sslmode}}.Encode(),
+	}
+	return u.String(), nil
 }

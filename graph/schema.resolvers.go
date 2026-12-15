@@ -3,6 +3,7 @@ package graph
 import (
 	"auth-server/ent"
 	"auth-server/ent/refreshtoken"
+	"auth-server/ent/schema"
 	"auth-server/ent/user"
 	"auth-server/graph/model"
 	"context"
@@ -96,21 +97,18 @@ func (r *mutationResolver) Logout(ctx context.Context, refreshToken string) (boo
 }
 
 func (r *queryResolver) Me(ctx context.Context) (*model.User, error) {
-	tokenStr, ok := ctx.Value(ContextKey("token")).(string)
-	if !ok || tokenStr == "" {
+	// AuthMiddleware has already validated the token and stored the viewer.
+	v, ok := schema.ViewerFromContext(ctx)
+	if !ok {
 		return nil, graphql.ErrorOnPath(ctx, errUnauthenticated)
 	}
-	claims, err := validateToken(tokenStr)
+	u, err := r.Client.User.Get(ctx, v.UserID)
 	if err != nil {
-		return nil, graphql.ErrorOnPath(ctx, errInvalidToken)
-	}
-	userID, err := userIDFromClaims(claims)
-	if err != nil {
-		return nil, graphql.ErrorOnPath(ctx, errInvalidToken)
-	}
-	u, err := r.Client.User.Get(ctx, userID)
-	if err != nil {
-		return nil, graphql.ErrorOnPath(ctx, errInvalidToken)
+		if ent.IsNotFound(err) {
+			return nil, graphql.ErrorOnPath(ctx, errUnauthenticated)
+		}
+		log.Printf("me: get user: %v", err)
+		return nil, graphql.ErrorOnPath(ctx, errInternal)
 	}
 	return &model.User{ID: fmt.Sprintf("%d", u.ID), Email: u.Email}, nil
 }
