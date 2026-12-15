@@ -6,13 +6,15 @@ A GraphQL authentication server in Go. Users log in with email and password and 
 
 ## Features
 
-- **Login** with email and password (bcrypt hashing)
+- **Login** with email and password (bcrypt hashing). Failed logins always say *"invalid email or password"* and take the same time, so the API never reveals which emails are registered
 - **Access tokens**: JWT (HS256), valid for 1 hour
-- **Refresh tokens**: random UUIDs stored in the database, valid for 24 hours, **rotated on every refresh** (the old one stops working)
+- **Refresh tokens**: random, valid for 24 hours, **rotated on every refresh** inside a database transaction, so a token can be used only once, even by concurrent requests
+- **Only hashes are stored**: the database keeps the SHA-256 of each refresh token, so a leaked database contains no usable tokens
 - **Logout** revokes the refresh token server-side
 - **`me` query** returns the logged-in user from the `Authorization: Bearer` header
 - **Fails safely**: the server refuses to start if `JWT_SECRET` is missing or shorter than 32 characters
-- **CI**: `go vet` and `go test` run on GitHub Actions on every push
+- **Strict token checks**: only HS256 tokens with an expiry are accepted (`alg: none` and other algorithms are refused), and malformed tokens are rejected instead of crashing the server
+- **CI**: `go vet`, unit tests and PostgreSQL integration tests (with the race detector) run on GitHub Actions on every push
 
 ## Tech stack
 
@@ -180,28 +182,39 @@ type Mutation {
 ## Tests
 
 ```bash
-go test -v ./...
+go test ./...
 ```
 
-The tests cover password hashing and salting, JWT creation, expired tokens, wrong-secret detection, tampered tokens, the login flow and refresh-token uniqueness. They don't need a database. The same checks run automatically on GitHub Actions for every push.
+Unit tests (`graph/helpers_test.go`) check the real token code: signing and validation, wrong secrets, expired tokens, tokens without an expiry, tampered tokens, `alg: none` and other algorithms, malformed `user_id` claims, refresh-token hashing and bcrypt.
+
+Integration tests (`graph/resolvers_integration_test.go`) run the real resolvers against PostgreSQL: login, `me`, refresh, logout, identical errors for unknown emails and wrong passwords, expired refresh tokens, and **8 concurrent refreshes with the same token, of which exactly one may succeed**. They run when `TEST_DATABASE_URL` is set and are skipped otherwise:
+
+```bash
+docker exec -it auth_postgres createdb -U auth authdb_test
+TEST_DATABASE_URL="host=localhost port=5432 user=auth password=authpassword dbname=authdb_test sslmode=disable" go test -race ./...
+```
+
+Use a separate test database: the integration tests empty its tables. GitHub Actions runs both kinds of tests on every push, with a throwaway PostgreSQL.
 
 ## Project structure
 
 ```
 auth-server/
-├── .github/workflows/test.yml   # CI: go vet + go test on every push
+├── .github/workflows/test.yml   # CI: go vet + unit and PostgreSQL integration tests
 ├── ent/
 │   └── schema/
 │       ├── user.go              # User: validated email type, password hash, refresh tokens
 │       ├── refreshtoken.go      # RefreshToken: token, expiry, owner
-│       └── privacy.go           # Privacy rules (admin / owner / no viewer)
+│       └── privacy.go           # Privacy rules (defined, not yet enabled: see below)
 ├── graph/
 │   ├── schema.graphqls          # GraphQL schema
 │   ├── schema.resolvers.go      # login, refresh, logout, me
 │   ├── resolver.go              # Root resolver (password checker is injectable for testing)
-│   └── helpers.go               # JWT signing and validation
+│   ├── tokens.go                # Issuing and rotating refresh tokens
+│   ├── helpers.go               # JWT signing/validation, token hashing
+│   ├── helpers_test.go          # Unit tests
+│   └── resolvers_integration_test.go  # PostgreSQL integration tests
 ├── migrations/                  # Atlas SQL migrations
-├── auth_test.go                 # Unit tests
 ├── docker-compose.yml           # PostgreSQL 16
 ├── atlas.hcl                    # Atlas config (reads DB settings from .env)
 ├── .env.example                 # Config template (safe to commit)
@@ -210,10 +223,10 @@ auth-server/
 
 ## Possible improvements
 
-- Return the same error for "user not found" and "wrong password", so attackers can't tell which emails are registered
 - Rate-limit login attempts
 - Add a `register` mutation instead of inserting users with SQL
-- Add integration tests against a real PostgreSQL instance (e.g. with testcontainers)
+- Enable Ent's privacy rules: they are defined in `ent/schema/privacy.go` but the generated code does not apply them yet (it needs Ent's privacy feature and a viewer in the request context)
+- Detect refresh-token reuse (a used token presented again) and revoke all of that user's sessions
 
 ## License
 

@@ -1,0 +1,139 @@
+package graph
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/crypto/bcrypt"
+)
+
+// These tests call the real functions in helpers.go and resolvers (no copies).
+
+const testSecret = "test-secret-that-is-at-least-32-characters-long"
+
+func TestAccessTokenRoundTrip(t *testing.T) {
+	t.Setenv("JWT_SECRET", testSecret)
+	tok, err := generateToken(42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := validateToken(tok)
+	if err != nil {
+		t.Fatalf("valid token rejected: %v", err)
+	}
+	id, err := userIDFromClaims(claims)
+	if err != nil || id != 42 {
+		t.Fatalf("user id = %d, %v; want 42", id, err)
+	}
+}
+
+func TestAccessTokenRejectsWrongSecret(t *testing.T) {
+	t.Setenv("JWT_SECRET", testSecret)
+	tok, _ := generateToken(1)
+	t.Setenv("JWT_SECRET", "a-completely-different-secret-of-32-plus-chars")
+	if _, err := validateToken(tok); err == nil {
+		t.Fatal("token signed with another secret was accepted")
+	}
+}
+
+func TestAccessTokenRejectsExpired(t *testing.T) {
+	t.Setenv("JWT_SECRET", testSecret)
+	expired := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"user_id": 1, "exp": time.Now().Add(-time.Minute).Unix(),
+	})
+	s, _ := expired.SignedString([]byte(testSecret))
+	if _, err := validateToken(s); err == nil {
+		t.Fatal("expired token was accepted")
+	}
+}
+
+func TestAccessTokenRequiresExpiry(t *testing.T) {
+	t.Setenv("JWT_SECRET", testSecret)
+	noExp := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"user_id": 1})
+	s, _ := noExp.SignedString([]byte(testSecret))
+	if _, err := validateToken(s); err == nil {
+		t.Fatal("token without exp was accepted (it would never expire)")
+	}
+}
+
+func TestAccessTokenRejectsTampered(t *testing.T) {
+	t.Setenv("JWT_SECRET", testSecret)
+	tok, _ := generateToken(1)
+	parts := strings.Split(tok, ".")
+	// Swap the payload for another user's payload, keeping the old signature.
+	other, _ := generateToken(2)
+	parts[1] = strings.Split(other, ".")[1]
+	if _, err := validateToken(strings.Join(parts, ".")); err == nil {
+		t.Fatal("tampered token was accepted")
+	}
+}
+
+func TestAccessTokenRejectsOtherAlgorithms(t *testing.T) {
+	t.Setenv("JWT_SECRET", testSecret)
+	claims := jwt.MapClaims{"user_id": 1, "exp": time.Now().Add(time.Hour).Unix()}
+
+	none, _ := jwt.NewWithClaims(jwt.SigningMethodNone, claims).SignedString(jwt.UnsafeAllowNoneSignatureType)
+	if _, err := validateToken(none); err == nil {
+		t.Fatal(`"alg: none" token was accepted`)
+	}
+	hs512, _ := jwt.NewWithClaims(jwt.SigningMethodHS512, claims).SignedString([]byte(testSecret))
+	if _, err := validateToken(hs512); err == nil {
+		t.Fatal("HS512 token was accepted; only HS256 is allowed")
+	}
+}
+
+func TestUserIDFromClaimsNeverPanics(t *testing.T) {
+	bad := []jwt.MapClaims{
+		{},
+		{"user_id": "1"},
+		{"user_id": 1.5},
+		{"user_id": float64(0)},
+		{"user_id": float64(-3)},
+		{"user_id": nil},
+		{"user_id": 1e20},
+	}
+	for _, c := range bad {
+		if _, err := userIDFromClaims(c); err == nil {
+			t.Errorf("claims %v accepted", c)
+		}
+	}
+	if id, err := userIDFromClaims(jwt.MapClaims{"user_id": float64(7)}); err != nil || id != 7 {
+		t.Errorf("user_id 7 -> %d, %v", id, err)
+	}
+}
+
+func TestRefreshTokensAreRandomAndStoredHashed(t *testing.T) {
+	a, b := generateRefreshToken(), generateRefreshToken()
+	if a == b {
+		t.Fatal("two refresh tokens are equal")
+	}
+	h := hashRefreshToken(a)
+	if h == a || len(h) != 64 {
+		t.Fatalf("hash %q is not a SHA-256 hex digest of the token", h)
+	}
+	if hashRefreshToken(a) != h {
+		t.Fatal("hash is not deterministic")
+	}
+	if hashRefreshToken(b) == h {
+		t.Fatal("different tokens have the same hash")
+	}
+}
+
+func TestBcryptChecker(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("correct horse"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := BcryptChecker{}
+	if err := c.Check(string(hash), "correct horse"); err != nil {
+		t.Fatalf("right password rejected: %v", err)
+	}
+	if err := c.Check(string(hash), "wrong"); err == nil {
+		t.Fatal("wrong password accepted")
+	}
+	if err := c.Check(dummyPasswordHash, "anything-else"); err == nil {
+		t.Fatal("dummy hash accepted an arbitrary password")
+	}
+}
