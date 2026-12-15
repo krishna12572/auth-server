@@ -2,6 +2,7 @@ package main
 
 import (
 	"auth-server/ent"
+	_ "auth-server/ent/runtime" // registers hooks and privacy policies
 	"auth-server/graph"
 	"context"
 	"fmt"

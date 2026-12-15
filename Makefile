@@ -20,8 +20,12 @@ db-up: ## Start PostgreSQL and wait until it is healthy
 db-down: ## Stop PostgreSQL (data is kept in a Docker volume)
 	docker compose down
 
+# Ent's code generator must run on the Go version in go.mod: newer Go releases
+# can break its source loader ("package ... without types" errors).
+GO_VERSION := $(shell awk '/^go /{print $$2}' go.mod)
+
 generate: ## Regenerate Ent and gqlgen code from the schemas
-	go generate ./...
+	GOTOOLCHAIN=go$(GO_VERSION) go generate ./...
 
 build: ## Build the server binary into bin/
 	go build -o bin/auth-server .
@@ -34,7 +38,7 @@ test-unit: ## Unit tests only (no database needed)
 
 test: db-up ## All tests, including PostgreSQL integration tests
 	docker exec auth_postgres psql -U $(DB_USER) -d $(DB_NAME) -tc "SELECT 1 FROM pg_database WHERE datname = '$(DB_NAME)_test'" | grep -q 1 || docker exec auth_postgres createdb -U $(DB_USER) $(DB_NAME)_test
-	TEST_DATABASE_URL="host=$(DB_HOST) port=$(DB_PORT) user=$(DB_USER) password=$(DB_PASSWORD) dbname=$(DB_NAME)_test sslmode=disable" go test -race -count=1 ./...
+	TEST_DATABASE_URL="host=$(DB_HOST) port=$(DB_PORT) user=$(DB_USER) password=$(DB_PASSWORD) dbname=$(DB_NAME)_test sslmode=disable" go test -race -count=1 -p 1 ./...
 
 lint: ## go vet, plus fail if any file is not gofmt-formatted
 	go vet ./...

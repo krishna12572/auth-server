@@ -3,6 +3,7 @@
 package refreshtoken
 
 import (
+	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
 )
@@ -26,7 +27,7 @@ const (
 	// It exists in this package in order to avoid circular dependency with the "user" package.
 	UserInverseTable = "users"
 	// UserColumn is the table column denoting the user relation/edge.
-	UserColumn = "user_tokens"
+	UserColumn = "user_refresh_tokens"
 )
 
 // Columns holds all SQL columns for refreshtoken fields.
@@ -39,7 +40,7 @@ var Columns = []string{
 // ForeignKeys holds the SQL foreign-keys that are owned by the "refresh_tokens"
 // table and are not defined as standalone fields in the schema.
 var ForeignKeys = []string{
-	"user_tokens",
+	"user_refresh_tokens",
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -56,6 +57,16 @@ func ValidColumn(column string) bool {
 	}
 	return false
 }
+
+// Note that the variables below are initialized by the runtime
+// package on the initialization of the application. Therefore,
+// it should be imported in the main as follows:
+//
+//	import _ "auth-server/ent/runtime"
+var (
+	Hooks  [1]ent.Hook
+	Policy ent.Policy
+)
 
 // OrderOption defines the ordering options for the RefreshToken queries.
 type OrderOption func(*sql.Selector)

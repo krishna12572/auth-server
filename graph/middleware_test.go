@@ -5,19 +5,19 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"auth-server/ent/schema"
+	"auth-server/viewer"
 )
 
 // runMiddleware sends one request through AuthMiddleware and reports the status
 // code and the viewer the next handler saw (if any).
-func runMiddleware(t *testing.T, authHeader string) (int, schema.ViewerContext, bool) {
+func runMiddleware(t *testing.T, authHeader string) (int, viewer.Viewer, bool) {
 	t.Helper()
 	var (
-		viewer    schema.ViewerContext
+		got       viewer.Viewer
 		hasViewer bool
 	)
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		viewer, hasViewer = schema.ViewerFromContext(r.Context())
+		got, hasViewer = viewer.FromContext(r.Context())
 		w.WriteHeader(http.StatusOK)
 	})
 	req := httptest.NewRequest(http.MethodPost, "/query", nil)
@@ -26,15 +26,15 @@ func runMiddleware(t *testing.T, authHeader string) (int, schema.ViewerContext, 
 	}
 	rec := httptest.NewRecorder()
 	AuthMiddleware(next).ServeHTTP(rec, req)
-	return rec.Code, viewer, hasViewer
+	return rec.Code, got, hasViewer
 }
 
 func TestMiddlewareValidTokenSetsViewer(t *testing.T) {
 	t.Setenv("JWT_SECRET", testSecret)
-	tok, _ := generateToken(42)
+	tok, _ := generateToken(viewer.Viewer{UserID: 42, IsAdmin: true})
 	code, v, ok := runMiddleware(t, "Bearer "+tok)
-	if code != http.StatusOK || !ok || v.UserID != 42 || v.IsAdmin {
-		t.Fatalf("code=%d viewer=%+v ok=%v; want 200 and user 42, not admin", code, v, ok)
+	if code != http.StatusOK || !ok || v != (viewer.Viewer{UserID: 42, IsAdmin: true}) {
+		t.Fatalf("code=%d viewer=%+v ok=%v; want 200 and admin user 42", code, v, ok)
 	}
 }
 

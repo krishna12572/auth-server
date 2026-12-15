@@ -19,14 +19,14 @@ type RefreshToken struct {
 	// ID of the ent.
 	ID int `json:"id,omitempty"`
 	// Token holds the value of the "token" field.
-	Token string `json:"token,omitempty"`
+	Token string `json:"-"`
 	// ExpiresAt holds the value of the "expires_at" field.
 	ExpiresAt time.Time `json:"expires_at,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the RefreshTokenQuery when eager-loading is set.
-	Edges        RefreshTokenEdges `json:"edges"`
-	user_tokens  *int
-	selectValues sql.SelectValues
+	Edges               RefreshTokenEdges `json:"edges"`
+	user_refresh_tokens *int
+	selectValues        sql.SelectValues
 }
 
 // RefreshTokenEdges holds the relations/edges for other nodes in the graph.
@@ -36,6 +36,8 @@ type RefreshTokenEdges struct {
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
 	loadedTypes [1]bool
+	// totalCount holds the count of the edges above.
+	totalCount [1]map[string]int
 }
 
 // UserOrErr returns the User value or an error if the edge
@@ -60,7 +62,7 @@ func (*RefreshToken) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullString)
 		case refreshtoken.FieldExpiresAt:
 			values[i] = new(sql.NullTime)
-		case refreshtoken.ForeignKeys[0]: // user_tokens
+		case refreshtoken.ForeignKeys[0]: // user_refresh_tokens
 			values[i] = new(sql.NullInt64)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -97,10 +99,10 @@ func (_m *RefreshToken) assignValues(columns []string, values []any) error {
 			}
 		case refreshtoken.ForeignKeys[0]:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
-				return fmt.Errorf("unexpected type %T for edge-field user_tokens", value)
+				return fmt.Errorf("unexpected type %T for edge-field user_refresh_tokens", value)
 			} else if value.Valid {
-				_m.user_tokens = new(int)
-				*_m.user_tokens = int(value.Int64)
+				_m.user_refresh_tokens = new(int)
+				*_m.user_refresh_tokens = int(value.Int64)
 			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
@@ -143,8 +145,7 @@ func (_m *RefreshToken) String() string {
 	var builder strings.Builder
 	builder.WriteString("RefreshToken(")
 	builder.WriteString(fmt.Sprintf("id=%v, ", _m.ID))
-	builder.WriteString("token=")
-	builder.WriteString(_m.Token)
+	builder.WriteString("token=<sensitive>")
 	builder.WriteString(", ")
 	builder.WriteString("expires_at=")
 	builder.WriteString(_m.ExpiresAt.Format(time.ANSIC))

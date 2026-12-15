@@ -4,11 +4,11 @@ import (
 	"net/http"
 	"strings"
 
-	"auth-server/ent/schema"
+	"auth-server/viewer"
 )
 
 // AuthMiddleware validates the access token once per request and, if it is
-// valid, stores the caller as a schema.ViewerContext. Resolvers and Ent privacy
+// valid, stores the caller as a viewer.Viewer. Resolvers and Ent privacy
 // policies read the viewer from the context; they never parse tokens themselves.
 //
 //   - No Authorization header: the request continues as anonymous (login and
@@ -33,13 +33,13 @@ func AuthMiddleware(next http.Handler) http.Handler {
 			http.Error(w, `{"error":"invalid or expired token"}`, http.StatusUnauthorized)
 			return
 		}
-		userID, err := userIDFromClaims(claims)
+		v, err := viewerFromClaims(claims)
 		if err != nil {
 			http.Error(w, `{"error":"invalid or expired token"}`, http.StatusUnauthorized)
 			return
 		}
 
-		ctx := schema.NewViewerContext(r.Context(), schema.ViewerContext{UserID: userID})
+		ctx := viewer.NewContext(r.Context(), v)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

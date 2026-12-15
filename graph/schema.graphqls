@@ -1,7 +1,8 @@
-type User {
-  id: ID!
-  email: String!
-}
+# Hand-written part of the API. The User type is generated from the Ent schema
+# into graph/ent.graphqls by entgql (see ent/entc.go).
+
+"A validated email address (see types.Email)."
+scalar Email
 
 type AuthPayload {
   accessToken: String!
@@ -9,6 +10,7 @@ type AuthPayload {
 }
 
 type Query {
+  "The logged-in user. Requires Authorization: Bearer <accessToken>."
   me: User
 }
 

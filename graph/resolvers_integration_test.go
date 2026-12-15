@@ -8,8 +8,11 @@ import (
 	"time"
 
 	"auth-server/ent"
+	"auth-server/ent/privacy"
 	"auth-server/ent/refreshtoken"
-	"auth-server/ent/schema"
+	_ "auth-server/ent/runtime" // registers the privacy policies
+	"auth-server/types"
+	"auth-server/viewer"
 
 	_ "github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
@@ -39,7 +42,8 @@ func setupDB(t *testing.T) (*Resolver, *ent.Client) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { client.Close() })
-	ctx := context.Background()
+	// Seeding is trusted test code, so it bypasses the privacy rules explicitly.
+	ctx := privacy.DecisionContext(context.Background(), privacy.Allow)
 	if err := client.Schema.Create(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +54,7 @@ func setupDB(t *testing.T) (*Resolver, *ent.Client) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.User.Create().SetEmail(testEmail).SetPasswordHash(string(hash)).SaveX(ctx)
+	client.User.Create().SetEmail(types.Email(testEmail)).SetPasswordHash(string(hash)).SaveX(ctx)
 	return &Resolver{Client: client}, client
 }
 
@@ -89,10 +93,10 @@ func TestLoginMeRefreshLogout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	uid, _ := userIDFromClaims(claims)
-	authed := schema.NewViewerContext(ctx, schema.ViewerContext{UserID: uid})
+	v, _ := viewerFromClaims(claims)
+	authed := viewer.NewContext(ctx, v)
 	me, err := r.Query().Me(authed)
-	if err != nil || me.Email != testEmail {
+	if err != nil || me.Email != types.Email(testEmail) {
 		t.Fatalf("me = %+v, %v", me, err)
 	}
 	if _, err := r.Query().Me(ctx); err == nil {
@@ -121,11 +125,12 @@ func TestExpiredRefreshTokenIsRefused(t *testing.T) {
 
 	u := client.User.Query().OnlyX(ctx)
 	token := generateRefreshToken()
+	seed := privacy.DecisionContext(ctx, privacy.Allow)
 	client.RefreshToken.Create().
 		SetToken(hashRefreshToken(token)).
 		SetUser(u).
 		SetExpiresAt(time.Now().Add(-time.Minute)).
-		SaveX(ctx)
+		SaveX(seed)
 
 	if _, err := r.Mutation().Refresh(ctx, token); err == nil {
 		t.Fatal("expired refresh token was accepted")

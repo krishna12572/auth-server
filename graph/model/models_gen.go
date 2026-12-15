@@ -6,14 +6,3 @@ type AuthPayload struct {
 	AccessToken  string `json:"accessToken"`
 	RefreshToken string `json:"refreshToken"`
 }
-
-type Mutation struct {
-}
-
-type Query struct {
-}
-
-type User struct {
-	ID    string `json:"id"`
-	Email string `json:"email"`
-}

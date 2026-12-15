@@ -10,6 +10,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+
+	"auth-server/viewer"
 )
 
 const (
@@ -37,9 +39,13 @@ func jwtSecret() []byte {
 	return []byte(os.Getenv("JWT_SECRET"))
 }
 
-func generateToken(userID int) (string, error) {
+// generateToken signs an access token for the given viewer. The admin flag is
+// read from the database at login, so a change takes effect at the next login
+// or refresh (at most accessTokenTTL later).
+func generateToken(v viewer.Viewer) (string, error) {
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"user_id": userID,
+		"user_id": v.UserID,
+		"admin":   v.IsAdmin,
 		"exp":     time.Now().Add(accessTokenTTL).Unix(),
 	})
 	return token.SignedString(jwtSecret())
@@ -78,12 +84,20 @@ func validateToken(tokenStr string) (jwt.MapClaims, error) {
 	return claims, nil
 }
 
-// userIDFromClaims reads "user_id" without panicking on malformed tokens.
-// JSON numbers arrive as float64.
-func userIDFromClaims(claims jwt.MapClaims) (int, error) {
-	v, ok := claims["user_id"].(float64)
-	if !ok || v < 1 || v > math.MaxInt32 || v != math.Trunc(v) {
-		return 0, errInvalidToken
+// viewerFromClaims reads the viewer without panicking on malformed tokens.
+// JSON numbers arrive as float64; a missing "admin" claim means not admin.
+func viewerFromClaims(claims jwt.MapClaims) (viewer.Viewer, error) {
+	id, ok := claims["user_id"].(float64)
+	if !ok || id < 1 || id > math.MaxInt32 || id != math.Trunc(id) {
+		return viewer.Viewer{}, errInvalidToken
 	}
-	return int(v), nil
+	isAdmin := false
+	if raw, present := claims["admin"]; present {
+		b, ok := raw.(bool)
+		if !ok {
+			return viewer.Viewer{}, errInvalidToken
+		}
+		isAdmin = b
+	}
+	return viewer.Viewer{UserID: int(id), IsAdmin: isAdmin}, nil
 }
